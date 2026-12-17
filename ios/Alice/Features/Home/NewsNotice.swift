@@ -1,8 +1,8 @@
 import SwiftUI
 
-/// The compact notice that floats over the top of a chat: "2 decisions ·
-/// 1 reply". It overlays the transcript rather than pushing it down, so
-/// nothing moves under the reader and typing keeps its focus. Tapping it
+/// The compact notice under the header of a chat: "2 decisions · 1 reply".
+/// It lives in the header's own space (not hanging below it, where taps fell
+/// through to the chat), and the reader's typing keeps its focus. Tapping it
 /// opens `NewsSheet`; with nothing new it is not there at all.
 struct NewsNotice: View {
     let digest: NewsDigest

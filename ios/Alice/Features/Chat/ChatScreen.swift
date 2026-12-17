@@ -215,12 +215,11 @@ private struct ChatScreenContent: View, Equatable {
                 VStack(spacing: 8) {
                     topControls
                         .modifier(ReplyBackdrop())
-                        // What is new elsewhere, floating just under the header: an
-                        // overlay, so the transcript never moves when it comes or goes.
-                        .overlay(alignment: .bottom) {
-                            NewsNoticeHost()
-                                .alignmentGuide(.bottom) { $0[.top] - 8 }
-                        }
+                    // What is new elsewhere, under the header and inside its
+                    // space. As an overlay hanging below it, it sat outside the
+                    // header's frame: taps went to the chat underneath, and it
+                    // covered the first lines. It collapses when there is nothing.
+                    NewsNoticeHost()
                     // In the page, not floating over it: a popover tip is
                     // presented, and while it is, a tap anywhere else only
                     // dismisses it — the header's buttons stopped answering.
