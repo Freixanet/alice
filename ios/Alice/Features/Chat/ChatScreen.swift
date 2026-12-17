@@ -228,6 +228,26 @@ private struct ChatScreenContent: View, Equatable {
                             .padding(.horizontal, 16)
                     }
                 }
+                // Alice's name, her state and the notice are text over text
+                // once the chat scrolls beneath them. A veil that blurs what
+                // passes under the header and fades out below it keeps them
+                // in front. Only with a transcript: Home has nothing behind.
+                .background {
+                    if hasTranscript {
+                        Rectangle()
+                            .fill(.regularMaterial)
+                            .mask(
+                                LinearGradient(
+                                    stops: [.init(color: .black, location: 0),
+                                            .init(color: .black, location: 0.7),
+                                            .init(color: .clear, location: 1)],
+                                    startPoint: .top, endPoint: .bottom)
+                            )
+                            .padding(.bottom, -24)
+                            .ignoresSafeArea(edges: .top)
+                            .allowsHitTesting(false)
+                    }
+                }
             })
         }
         // Paint the window, not just the keyboard-resized chat content. The
