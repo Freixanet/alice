@@ -278,6 +278,7 @@ final class AppStore {
         static let noteFolderSort = "alice.notes.folderSort"
         static let recentlyDeleted = "alice.notes.recentlyDeleted"
         static let pendingNoteEdits = "alice.notes.pending"
+        static let pendingNewNotes = "alice.notes.pending-new"
         static let activitySeen = "alice.events.activitySeen"
         static let agentsNoticesSeen = "alice.events.agentsNoticesSeen"
         static let routinesNoticesSeen = "alice.events.routinesNoticesSeen"
@@ -644,7 +645,8 @@ final class AppStore {
         loadQuietRuns()
         loadPhoneActions()
         if let data = record(Keys.notesSnapshot) {
-            notesSnapshot = try? JSONDecoder().decode(NotesSnapshot.self, from: data)
+            // Notes written here and not yet created on Hermes come back as waiting.
+            notesSnapshot = (try? JSONDecoder().decode(NotesSnapshot.self, from: data)).map(withUnsentNotes)
         }
         restoreSalvagedConversationsIfPossible()
         migrateLegacyChannels()
@@ -3921,10 +3923,11 @@ final class AppStore {
     func refreshNotes() async throws {
         do {
             let snap = try await dashboard.notes()
-            notesSnapshot = NotesFeed.mergingAttachments(remote: snap, local: notesSnapshot)
+            notesSnapshot = withUnsentNotes(NotesFeed.mergingAttachments(remote: snap, local: notesSnapshot))
             if snap.supportsAttachments == true { notesAttachmentsNeedPlugin = false }
             notesAccess = .from(snapshot: snap)
             await moveLegacyFoldersToStore()
+            await flushPendingNewNotes()
             await flushPendingNoteEdits()
         } catch is CancellationError {
             throw CancellationError()
@@ -3952,6 +3955,15 @@ final class AppStore {
     /// Deletes a note, gone from the list at once. One Hermes did not delete
     /// comes back where it was, and the error is thrown.
     func deleteNote(_ note: Note) async throws {
+        if pendingNewNotes[note.id] != nil, !creatingNotes.contains(note.id) {
+            // Never reached Hermes: there is nothing to delete there.
+            pendingNewNotes[note.id] = nil
+            savePendingNewNotes()
+            if let current = notesSnapshot {
+                notesSnapshot = current.with(notes: current.notes.filter { $0.id != note.id })
+            }
+            return
+        }
         guard let current = notesSnapshot,
               let index = current.notes.firstIndex(where: { $0.id == note.id })
         else { return }
@@ -3978,6 +3990,31 @@ final class AppStore {
     /// Saves an edited note, shown at once. A save Hermes refuses puts the
     /// note back as it was and throws, so the editor can say so.
     func editNote(_ note: Note, text: String, rich: String?, attachments: [Attachment]? = nil) async throws {
+        // A note written on this phone that Hermes has not created yet: the
+        // edit updates what will be created, and creation is tried again.
+        if pendingNewNotes[note.id] != nil {
+            var unsent = pendingNewNotes[note.id]!
+            unsent.text = text
+            unsent.rich = rich
+            if let attachments { unsent.attachments = attachments }
+            unsent.at = Date()
+            pendingNewNotes[note.id] = unsent
+            savePendingNewNotes()
+            replaceNote(note.id) { placeholder in
+                placeholder = Note(
+                    id: placeholder.id, createdAt: placeholder.createdAt, text: text, sending: true,
+                    rich: rich, editedAt: Date(), folder: placeholder.folder, attachments: unsent.attachments
+                )
+            }
+            _ = try await createPendingNote(note.id)
+            return
+        }
+        // The same note after Hermes created it, under its real id.
+        if let realID = createdNoteIDs[note.id], realID != note.id,
+           let created = notesSnapshot?.notes.first(where: { $0.id == realID }) {
+            try await editNote(created, text: text, rich: rich, attachments: attachments)
+            return
+        }
         func put(_ replacement: Note) {
             guard let current = notesSnapshot else { return }
             notesSnapshot = current.with(notes: current.notes.map { $0.id == replacement.id ? replacement : $0 })
@@ -3998,13 +4035,15 @@ final class AppStore {
             rememberNoteAttachmentsSync(saved, sent: wanted)
             if saved.attachments == nil { saved.attachments = wanted }
             put(saved)
-            forgetPendingNoteEdit(note.id)
+            // A newer edit kept meanwhile (the editor closed while this one was out) stays queued.
+            if let kept = pendingNoteEdits[note.id], kept.text == text, kept.rich == rich {
+                forgetPendingNoteEdit(note.id)
+            }
         } catch {
             // Kept on this phone for real: in a file, sent again once the store answers, even after
             // Alice was closed. The words stay on screen too; they are what the person wrote.
             if !(error is CancellationError) {
-                pendingNoteEdits[note.id] = PendingNoteEdit(id: note.id, text: text, rich: rich, at: Date())
-                savePendingNoteEdits()
+                keepPendingNoteEdit(id: note.id, text: text, rich: rich, attachments: wanted)
             }
             throw error
         }
@@ -4015,6 +4054,151 @@ final class AppStore {
         let text: String
         let rich: String?
         let at: Date
+        /// Files the edit carried. Absent in edits queued by older builds,
+        /// which then keep the note's current attachments.
+        var attachments: [Attachment]? = nil
+    }
+
+    /// The edit kept for a note, if one is waiting to be sent.
+    func keptEdit(for id: String) -> PendingNoteEdit? { pendingNoteEdits[id] }
+
+    /// Queues an edit Hermes has not confirmed, in a file, to send again later.
+    func keepPendingNoteEdit(id: String, text: String, rich: String?, attachments: [Attachment]?) {
+        if pendingNewNotes[id] != nil {
+            pendingNewNotes[id]?.text = text
+            pendingNewNotes[id]?.rich = rich
+            if let attachments { pendingNewNotes[id]?.attachments = attachments }
+            savePendingNewNotes()
+            return
+        }
+        pendingNoteEdits[id] = PendingNoteEdit(id: id, text: text, rich: rich, at: Date(), attachments: attachments)
+        savePendingNoteEdits()
+    }
+
+    /// Something about a note the person must hear even though the page that
+    /// caused it has closed: a delete Hermes refused, changes kept on the phone.
+    struct NoteNotice: Equatable, Sendable {
+        let title: String
+        let message: String
+    }
+
+    var noteNotice: NoteNotice?
+
+    // MARK: Notes written on this phone and not yet created on Hermes
+
+    /// A new note Hermes has not created yet, kept in a file from the moment
+    /// it is first sent, so neither a failed request nor closing the editor
+    /// or the app loses it. Keyed by its local placeholder id.
+    struct PendingNewNote: Codable, Sendable, Equatable {
+        let localID: String
+        var text: String
+        var rich: String?
+        var attachments: [Attachment]?
+        /// Folder id; nil is Quick Notes.
+        var folder: String?
+        let createdAt: Date
+        var at: Date
+    }
+
+    @ObservationIgnored private lazy var pendingNewNotes: [String: PendingNewNote] =
+        record(Keys.pendingNewNotes).flatMap { try? JSONDecoder().decode([String: PendingNewNote].self, from: $0) } ?? [:]
+    /// Local ids being created right now: never sent twice at once.
+    @ObservationIgnored private var creatingNotes: Set<String> = []
+    /// Local id → the id Hermes gave it, for edits made to the placeholder.
+    @ObservationIgnored private var createdNoteIDs: [String: String] = [:]
+
+    var unsentNoteCount: Int { pendingNewNotes.count }
+
+    private func savePendingNewNotes() {
+        if pendingNewNotes.isEmpty {
+            dropRecord(Keys.pendingNewNotes)
+        } else if let data = try? JSONEncoder().encode(pendingNewNotes) {
+            keepRecord(data, Keys.pendingNewNotes)
+        }
+    }
+
+    /// The snapshot with a placeholder for every unsent note it lacks.
+    private func withUnsentNotes(_ snapshot: NotesSnapshot) -> NotesSnapshot {
+        let present = Set(snapshot.notes.map(\.id))
+        let missing = pendingNewNotes.values
+            .filter { !present.contains($0.localID) }
+            .sorted { $0.createdAt > $1.createdAt }
+            .map(Self.placeholder(for:))
+        return missing.isEmpty ? snapshot : snapshot.with(notes: missing + snapshot.notes)
+    }
+
+    private static func placeholder(for unsent: PendingNewNote) -> Note {
+        Note(
+            id: unsent.localID, createdAt: unsent.createdAt, text: unsent.text, sending: true,
+            rich: unsent.rich, editedAt: unsent.at, folder: unsent.folder, attachments: unsent.attachments
+        )
+    }
+
+    /// Creates a note written in the editor. It is kept on the phone first;
+    /// on success it is filed and styled, and the kept copy is dropped. On
+    /// failure the copy and its placeholder stay, to be sent again by
+    /// `flushPendingNewNotes`, and the error is thrown.
+    func createNote(
+        localID: String, text: String, rich: String?, attachments: [Attachment]?, folder scope: NotesScope
+    ) async throws -> Note {
+        let folder: String? = if case let .folder(id) = scope { id } else { nil }
+        let previous = pendingNewNotes[localID]
+        pendingNewNotes[localID] = PendingNewNote(
+            localID: localID, text: text, rich: rich, attachments: attachments, folder: folder,
+            createdAt: previous?.createdAt ?? Date(), at: Date()
+        )
+        savePendingNewNotes()
+        guard let created = try await createPendingNote(localID) else {
+            throw HermesRPCClient.Failure(reason: "Hermes did not save the note.")
+        }
+        return created
+    }
+
+    /// Sends one kept note. Nil when it is already being sent or no longer kept.
+    @discardableResult
+    private func createPendingNote(_ localID: String) async throws -> Note? {
+        guard let unsent = pendingNewNotes[localID], !creatingNotes.contains(localID) else {
+            if let realID = createdNoteIDs[localID] {
+                return notesSnapshot?.notes.first { $0.id == realID }
+            }
+            return nil
+        }
+        creatingNotes.insert(localID)
+        defer { creatingNotes.remove(localID) }
+        do {
+            let created = try await addNote(unsent.text, attachments: unsent.attachments, placeholderID: localID)
+            createdNoteIDs[localID] = created.id
+            await put(created.id, in: unsent.folder.map { .folder($0) } ?? .quick)
+            // Hermes takes words only when adding; the styling goes in with the first edit.
+            let latest = pendingNewNotes[localID] ?? unsent
+            pendingNewNotes[localID] = nil
+            savePendingNewNotes()
+            if latest.rich != nil || latest.text != unsent.text || latest.attachments != unsent.attachments {
+                let current = notesSnapshot?.notes.first { $0.id == created.id } ?? created
+                try? await editNote(current, text: latest.text, rich: latest.rich, attachments: latest.attachments)
+            }
+            return notesSnapshot?.notes.first { $0.id == created.id } ?? created
+        } catch {
+            // Still kept: shown as waiting, sent again when Notes can reach Hermes.
+            if let current = notesSnapshot, let kept = pendingNewNotes[localID],
+               !current.notes.contains(where: { $0.id == localID }) {
+                notesSnapshot = current.with(notes: [Self.placeholder(for: kept)] + current.notes)
+            }
+            throw error
+        }
+    }
+
+    /// Sends what the phone kept — new notes, then edits — without a full refresh.
+    func sendKeptNotes() async {
+        await flushPendingNewNotes()
+        await flushPendingNoteEdits()
+    }
+
+    /// Notes kept on the phone, sent again now that the store answers.
+    private func flushPendingNewNotes() async {
+        for unsent in pendingNewNotes.values.sorted(by: { $0.createdAt < $1.createdAt }) {
+            _ = try? await createPendingNote(unsent.localID)
+        }
     }
 
     @ObservationIgnored private lazy var pendingNoteEdits: [String: PendingNoteEdit] =
@@ -4042,7 +4226,7 @@ final class AppStore {
                 forgetPendingNoteEdit(edit.id)
                 continue
             }
-            try? await editNote(note, text: edit.text, rich: edit.rich)
+            try? await editNote(note, text: edit.text, rich: edit.rich, attachments: edit.attachments)
         }
     }
 
@@ -4050,13 +4234,18 @@ final class AppStore {
     /// not take is taken off the list again, and the error thrown so the words
     /// go back into the field.
     @discardableResult
-    func addNote(_ text: String, attachments: [Attachment]? = nil) async throws -> Note {
+    func addNote(
+        _ text: String, attachments: [Attachment]? = nil, placeholderID: String? = nil
+    ) async throws -> Note {
+        let existing = placeholderID.flatMap { id in notesSnapshot?.notes.first { $0.id == id } }
         let placeholder = Note(
-            id: "local-\(UUID().uuidString)", createdAt: Date(), text: text, sending: true,
-            attachments: attachments
+            id: placeholderID ?? "local-\(UUID().uuidString)", createdAt: existing?.createdAt ?? Date(),
+            text: text, sending: true, folder: existing?.folder, attachments: attachments
         )
         if let current = notesSnapshot {
-            notesSnapshot = current.with(notes: [placeholder] + current.notes)
+            notesSnapshot = current.with(
+                notes: [placeholder] + current.notes.filter { $0.id != placeholder.id }
+            )
         }
         func replacing(_ note: Note?) {
             guard let current = notesSnapshot else { return }
@@ -6063,15 +6252,88 @@ final class AppStore {
               conversations.contains(where: { $0.id == activeID }) else { return }
         let value = ComposerDraft(text: draft, mentions: draftMentions, attachments: draftAttachments)
         rememberDraft(value, for: activeID)
+        persistDraft(value, for: activeID)
+    }
+
+    /// Chats whose saved draft could not be read yet — files still protected
+    /// before the first unlock, a transient I/O error. Nothing is written over
+    /// them; what is typed there meanwhile stays in memory and is saved,
+    /// joined with the original, as soon as the original can be read.
+    @ObservationIgnored private var unreadableDrafts: Set<String> = []
+
+    private static let draftUnreadableWarning = String(
+        localized: "A saved draft could not be read yet. It is kept untouched and will be tried again when you return to Alice."
+    )
+    private static let draftSaveWarning = String(
+        localized: "The draft could not be saved. Keep this chat open and try again."
+    )
+
+    private func legacyDraftText(_ id: String) -> String? {
+        (defaults.dictionary(forKey: Keys.unsentDrafts) as? [String: String])?[id]
+    }
+
+    private func memoryDraft(_ id: String) -> ComposerDraft {
+        ComposerDraft(
+            text: unsentDrafts[id] ?? "", mentions: unsentMentions[id] ?? [],
+            attachments: unsentAttachments[id] ?? []
+        )
+    }
+
+    /// Writes a chat's draft. One whose saved copy could not be read is read
+    /// again first and joined with what was typed since; if it still cannot
+    /// be read, nothing is written and the typing stays in memory.
+    private func persistDraft(
+        _ value: ComposerDraft, for id: String, failure: String = draftSaveWarning
+    ) {
+        var value = value
+        if unreadableDrafts.contains(id) {
+            guard let merged = retryDraft(id, typed: value) else {
+                if !value.isEmpty { storageWarning = Self.draftUnreadableWarning }
+                return
+            }
+            value = merged
+            if id == activeID, editingMessageID == nil { applyDraft(merged) }
+        }
         do {
-            try draftArchive.save(value, for: activeID)
+            try draftArchive.save(value, for: id)
             // A successful file save supersedes the old text-only preference.
             var legacy = defaults.dictionary(forKey: Keys.unsentDrafts) as? [String: String] ?? [:]
-            if legacy.removeValue(forKey: activeID) != nil {
+            if legacy.removeValue(forKey: id) != nil {
                 defaults.set(legacy, forKey: Keys.unsentDrafts)
             }
+            if storageWarning == Self.draftSaveWarning { storageWarning = nil }
         } catch {
-            storageWarning = String(localized: "The draft could not be saved. Keep this chat open and try again.")
+            storageWarning = failure
+        }
+    }
+
+    /// Reads an unreadable draft again. On success it is joined with `typed`,
+    /// remembered for its chat, and returned; nil while it still cannot be read.
+    private func retryDraft(_ id: String, typed: ComposerDraft) -> ComposerDraft? {
+        guard let stored = try? draftArchive.load(id, legacyText: legacyDraftText(id)) else { return nil }
+        unreadableDrafts.remove(id)
+        let merged = ComposerDraft.merging(stored: stored, typed: typed)
+        rememberDraft(merged, for: id)
+        if unreadableDrafts.isEmpty, storageWarning == Self.draftUnreadableWarning { storageWarning = nil }
+        return merged
+    }
+
+    /// Reads again every draft that could not be read, e.g. on returning to
+    /// Alice after the phone was unlocked. Whatever was typed in those chats
+    /// meanwhile is kept and saved together with the original.
+    func retryUnreadableDrafts() {
+        for id in unreadableDrafts.sorted() {
+            let isActive = id == activeID
+            if isActive, editingMessageID != nil { continue }
+            let typed = isActive
+                ? ComposerDraft(text: draft, mentions: draftMentions, attachments: draftAttachments)
+                : memoryDraft(id)
+            guard let merged = retryDraft(id, typed: typed) else { continue }
+            if isActive { applyDraft(merged) }
+            if merged != typed || !typed.isEmpty {
+                do { try draftArchive.save(merged, for: id) }
+                catch { storageWarning = Self.draftSaveWarning }
+            }
         }
     }
 
@@ -6094,20 +6356,20 @@ final class AppStore {
     private func loadDrafts() {
         for chat in conversations {
             do {
-                let value = try draftArchive.load(chat.id, legacyText: unsentDrafts[chat.id])
+                let value = try draftArchive.load(chat.id, legacyText: legacyDraftText(chat.id))
                 rememberDraft(value, for: chat.id)
             } catch {
-                storageWarning = String(localized: "A saved draft could not be read. Its original data has been kept.")
+                unreadableDrafts.insert(chat.id)
+                storageWarning = Self.draftUnreadableWarning
             }
         }
     }
 
     private func restoreDraft() {
         let id = activeID ?? ""
-        applyDraft(ComposerDraft(
-            text: unsentDrafts[id] ?? "", mentions: unsentMentions[id] ?? [],
-            attachments: unsentAttachments[id] ?? []
-        ))
+        // Opening the chat is another chance to read a draft that failed before.
+        if unreadableDrafts.contains(id) { _ = retryDraft(id, typed: memoryDraft(id)) }
+        applyDraft(memoryDraft(id))
     }
 
     private func applyDraft(_ value: ComposerDraft) {
@@ -6133,8 +6395,10 @@ final class AppStore {
             )
             value.attachments.append(contentsOf: attachments)
             rememberDraft(value, for: id)
-            do { try draftArchive.save(value, for: id) }
-            catch { storageWarning = String(localized: "The attachment could not be saved. Try again before closing Alice.") }
+            persistDraft(
+                value, for: id,
+                failure: String(localized: "The attachment could not be saved. Try again before closing Alice.")
+            )
         }
     }
 
@@ -6148,8 +6412,7 @@ final class AppStore {
             guard unsentDrafts[id]?.isEmpty != false else { return }
             let value = ComposerDraft(text: text, attachments: unsentAttachments[id] ?? [])
             rememberDraft(value, for: id)
-            do { try draftArchive.save(value, for: id) }
-            catch { storageWarning = String(localized: "The draft could not be saved. Keep this chat open and try again.") }
+            persistDraft(value, for: id)
         }
     }
 
@@ -6173,6 +6436,7 @@ final class AppStore {
         unsentDrafts[id] = nil
         unsentAttachments[id] = nil
         unsentMentions[id] = nil
+        unreadableDrafts.remove(id)
         draftArchive.remove(id)
         var legacy = defaults.dictionary(forKey: Keys.unsentDrafts) as? [String: String] ?? [:]
         if legacy.removeValue(forKey: id) != nil { defaults.set(legacy, forKey: Keys.unsentDrafts) }

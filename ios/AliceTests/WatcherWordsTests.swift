@@ -15,7 +15,7 @@ final class WatcherWordsTests: XCTestCase {
     }
 
     func testMissingEmailFilterHasAnActionableMessage() {
-        let message = WatcherWords.failure(DashboardClient.Failure.http(400, "Provide an explicit Gmail search query in config.query"))
+        let message = WatcherWords.failure(DashboardClient.Failure.http(400, detail: "Provide an explicit Gmail search query in config.query"))
         XCTAssertEqual(message, WatcherWords.missingFilter)
         XCTAssertFalse(message.contains("config.query"))
         XCTAssertFalse(message.contains("400"))

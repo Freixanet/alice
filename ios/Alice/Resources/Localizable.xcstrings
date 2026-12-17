@@ -20559,6 +20559,56 @@
           }
         }
       }
+    },
+    "A saved draft could not be read yet. It is kept untouched and will be tried again when you return to Alice.": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Todavía no se ha podido leer un borrador guardado. Se conserva intacto y se volverá a intentar cuando vuelvas a Alice."
+          }
+        }
+      }
+    },
+    "Changes kept on this iPhone": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cambios guardados en este iPhone"
+          }
+        }
+      }
+    },
+    "Hermes did not save the note yet. Your changes are kept on this iPhone and will be sent again when Notes can reach Hermes.": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hermes aún no ha guardado la nota. Tus cambios se conservan en este iPhone y se volverán a enviar cuando Notas pueda conectar con Hermes."
+          }
+        }
+      }
+    },
+    "“%@” is still in your notes. %@": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "«%@» sigue en tus notas. %@"
+          }
+        }
+      }
+    },
+    "Hermes did not save the note. It is kept on this iPhone.": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hermes no ha guardado la nota. Se conserva en este iPhone."
+          }
+        }
+      }
     }
   },
   "version": "1.0"

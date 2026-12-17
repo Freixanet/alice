@@ -200,6 +200,8 @@ struct NotesScreen: View {
         } message: {
             Text(deleteFailure ?? "")
         }
+        // Said here because the note's own page had already closed.
+        .modifier(NoteNoticeAlert(suppressed: deleteFailure != nil))
         // A page to write in, not a sheet to read: opening a note is how it
         // is edited.
         .navigationDestination(item: $opened) { target in
@@ -1323,6 +1325,27 @@ struct NoteDetail: View {
                     ShareLink(item: note.text)
                 }
             }
+        }
+    }
+}
+
+/// What the store has to say about a note whose page has closed: a delete
+/// Hermes refused, or changes kept on the phone. Its own modifier so the
+/// notes list's long chain stays within what the type checker can solve.
+private struct NoteNoticeAlert: ViewModifier {
+    @Environment(AppStore.self) private var store
+    let suppressed: Bool
+
+    func body(content: Content) -> some View {
+        let notice = store.noteNotice
+        let shown = Binding(
+            get: { !suppressed && store.noteNotice != nil },
+            set: { if !$0 { store.noteNotice = nil } }
+        )
+        return content.alert(notice?.title ?? "", isPresented: shown) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(notice?.message ?? "")
         }
     }
 }

@@ -147,6 +147,9 @@ struct AliceApp: App {
                         store.appLocked = true
                     }
                     store.leftForegroundAt = nil
+                    // A draft unreadable at launch (files still protected before the
+                    // first unlock, say) is read again now; nothing typed meanwhile is lost.
+                    store.retryUnreadableDrafts()
                     // Back from Control Center, a Face ID sheet or a system alert: Alice never left,
                     // so nothing needs re-reading (this ran about twelve network calls each time).
                     guard needsRefresh else {

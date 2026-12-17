@@ -51,6 +51,9 @@ struct NoteEditor: View {
     /// it marks the text dirty and runs once this one is back.
     @State private var inFlight: Task<Void, Never>?
     @State private var dirtyWhileSaving = false
+    /// The placeholder id a new note is kept under on this phone until Hermes
+    /// creates it; stable across retries so it is never created twice.
+    @State private var localID = "local-\(UUID().uuidString)"
     @State private var saveState: NoteSaveState = .saved
     @State private var failures = 0
     @State private var retry: Task<Void, Never>?
@@ -129,7 +132,14 @@ struct NoteEditor: View {
             .onDisappear {
                 store.editingNote = false
                 retry?.cancel()
-                if !deleted { save(now: true, explicit: true) }
+                guard !deleted else { return }
+                if inFlight != nil {
+                    // A save is still out and this page will not be here to send the rest:
+                    // the latest words go to the phone's queue now.
+                    keepLatestOnPhone()
+                } else {
+                    save(now: true, explicit: true, leaving: true)
+                }
             }
             .sheet(isPresented: $showingDetails) {
                 if let currentNote {
@@ -263,7 +273,14 @@ struct NoteEditor: View {
             do {
                 try await store.deleteNote(existing)
             } catch {
-                failure = PlainWords.describe(error, doing: "delete the note")
+                // This page has closed: the notes list says it, and the note is back there.
+                let name = NotesFeed.title(of: existing)
+                store.noteNotice = AppStore.NoteNotice(
+                    title: String(localized: "Note not deleted"),
+                    message: name.isEmpty
+                        ? PlainWords.describe(error, doing: "delete the note")
+                        : String(localized: "“\(name)” is still in your notes. \(PlainWords.describe(error, doing: "delete the note"))")
+                )
             }
         }
     }
@@ -298,7 +315,7 @@ struct NoteEditor: View {
     /// `explicit` is a tap on Done or leaving the page: then, and only then, a
     /// store that still says no gets a dialog. A background save that fails is
     /// retried quietly on its own schedule (`NoteSaveState.retryDelays`).
-    private func save(now: Bool, explicit: Bool) {
+    private func save(now: Bool, explicit: Bool, leaving: Bool = false) {
         if now { saving?.cancel() }
         let edited = content
         let words = NoteInlineInsert.words(from: edited)
@@ -326,7 +343,13 @@ struct NoteEditor: View {
                 let reason = PlainWords.describe(error, doing: "save the note")
                 failures += 1
                 saveState = NoteSaveState.afterFailure(previousFailures: failures - 1, reason: reason)
-                if explicit {
+                if leaving {
+                    // The page is gone; the store kept the words and will send them again.
+                    store.noteNotice = AppStore.NoteNotice(
+                        title: String(localized: "Changes kept on this iPhone"),
+                        message: String(localized: "Hermes did not save the note yet. Your changes are kept on this iPhone and will be sent again when Notes can reach Hermes.")
+                    )
+                } else if explicit {
                     failure = reason
                 } else if let pause = NoteSaveState.delay(afterFailures: failures) {
                     retry = Task {
@@ -355,21 +378,47 @@ struct NoteEditor: View {
             }
             try await store.editNote(created, text: words, rich: rich, attachments: held)
         } else {
+            // Kept on the phone before it is sent: a failure, or closing the
+            // editor or Alice, does not lose a note Hermes never received.
+            let id = localID
+            let target = folder
+            let styled = content.string.isEmpty ? nil : rich
             let create = Task<Note?, Never> {
-                try? await store.addNote(words, attachments: held)
+                try? await store.createNote(
+                    localID: id, text: words, rich: styled, attachments: held, folder: target
+                )
             }
             creating = create
             guard let created = await create.value else {
                 creating = nil
-                throw HermesRPCClient.Failure(reason: "Hermes did not save the note.")
+                throw HermesRPCClient.Failure(reason: "Hermes did not save the note. It is kept on this iPhone.")
             }
             note = created
-            await store.put(created.id, in: folder)
             creating = nil
-            // The styling goes in with the first edit, as adding takes words only.
-            if let rich, !content.string.isEmpty {
-                try await store.editNote(created, text: words, rich: rich, attachments: held)
-            }
+        }
+    }
+
+    /// Hands the words on screen to the store's queue, for when this page
+    /// closes with a save still out.
+    private func keepLatestOnPhone() {
+        let edited = content
+        guard !edited.isEqual(to: saved) || NoteInlineInsert.attachments(in: edited) != savedAttachments else {
+            return
+        }
+        let words = NoteInlineInsert.words(from: edited)
+        let held = NoteInlineInsert.attachments(in: edited)
+        guard !words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !held.isEmpty else { return }
+        let outgoing = words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? (held.first?.name ?? "Note") : words
+        store.keepPendingNoteEdit(
+            id: currentNote?.id ?? localID, text: outgoing, rich: RichNote.rtf(from: edited), attachments: held
+        )
+        // Sent once the save that is out comes back, so the newer words follow the older ones.
+        let outstanding = inFlight
+        let store = store
+        Task {
+            await outstanding?.value
+            await store.sendKeptNotes()
         }
     }
 
