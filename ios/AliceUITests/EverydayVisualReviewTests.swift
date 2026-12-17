@@ -43,13 +43,26 @@ final class EverydayVisualReviewTests: XCTestCase {
         capture(app, "populated-notes-\(theme)")
         app.navigationBars["Quick Notes"].buttons.firstMatch.tap()
         app.navigationBars["Library"].buttons["Back"].tap()
-        app.buttons["chat.leading"].tap()
-        XCTAssertTrue(app.buttons["sidebar.settings"].waitForExistence(timeout: 5))
+        // The Library opens over the drawer, so closing it leaves the drawer
+        // open: the leading button would close it again.
+        let settings = app.buttons["sidebar.settings"]
+        // The drawer lies under the conversation, so its buttons read as
+        // hittable even when covered; whether the conversation has slid
+        // aside (its leading button with it) is what says the drawer is open.
+        XCTAssertTrue(app.navigationBars["Library"].waitForNonExistence(timeout: 5))
+        RunLoop.current.run(until: Date().addingTimeInterval(0.8))
+        if app.buttons["chat.leading"].frame.minX < 100 { app.buttons["chat.leading"].tap() }
+        RunLoop.current.run(until: Date().addingTimeInterval(0.8))
+        XCTAssertTrue(settings.waitForExistence(timeout: 5))
         app.buttons["sidebar.settings"].tap()
         XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 10))
         capture(app, "settings-\(theme)")
         // Routines left the drawer for Settings › Alice, beside Activity.
-        app.buttons["settings.routines"].tap()
+        // At the largest text sizes the row starts below the fold, and a
+        // lazy list has not made it yet.
+        let routines = app.buttons["settings.routines"]
+        for _ in 0..<6 where !routines.exists { app.swipeUp() }
+        routines.tap()
         XCTAssertTrue(app.navigationBars["Routines"].waitForExistence(timeout: 10))
         capture(app, "routines-unconnected-\(theme)")
     }

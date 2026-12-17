@@ -209,6 +209,9 @@ final class AppStore {
     /// The Face ID gate and per-note locks. Public surface is forwarded below
     /// so call sites keep `store.requireUnlock`-style access.
     let lock: AppLock
+    /// Where the reader was in each chat (`ReadingPositions`), kept with the
+    /// other small settings in `defaults`.
+    let readingPositions: ReadingPositions
     private var streamTasks: [String: Task<Void, Never>] = [:]
     /// Tokens waiting to be drawn. Applied together so a fast reply does not
     /// rebuild the chat once per character.
@@ -535,6 +538,7 @@ final class AppStore {
         self.conversationStorage = storage
         self.draftArchive = ComposerDraftArchive(storage: storage)
         self.lock = AppLock(defaults: defaults)
+        self.readingPositions = ReadingPositions(defaults: defaults)
         botMarks = (defaults.data(forKey: Keys.marks))
             .flatMap { try? JSONDecoder().decode([String: BotMark].self, from: $0) } ?? [:]
         botCustomSections = defaults.stringArray(forKey: Keys.botCustomSections) ?? []

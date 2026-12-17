@@ -35,7 +35,7 @@ final class HomeKeyboardStabilityTests: XCTestCase {
         // composer: the same air above the logo as under the last line.
         let headerBottom = app.buttons["chat.leading"].frame.maxY
         let composerTop = app.textFields.firstMatch.frame.minY
-        let subtitle = app.staticTexts["You talk to Alice. One thing at a time."]
+        let subtitle = app.staticTexts["home.subtitle"]
         XCTAssertTrue(subtitle.exists, "Home's subtitle should be on screen")
         // The day's title is the top of Home's block (it has no logo above it). `app.images.firstMatch`
         // measured whatever image the hierarchy listed first, which is not part of Home.

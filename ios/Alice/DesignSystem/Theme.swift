@@ -109,12 +109,16 @@ enum ThemeChoice: String, CaseIterable, Identifiable, Sendable {
 /// Surface colours. Liquid Glass supplies its own material, so these are for
 /// the page behind it and for the few solid surfaces that sit on top.
 enum Palette {
+    // Alpha identity (2026-12, "intermedia"): porcelain and ink in the light,
+    // a faintly indigo night in the dark. Colour carries meaning — who an
+    // agent is, what needs you — and the aura behind Alice's presence.
+
     static func background(_ scheme: ColorScheme) -> Color {
-        scheme == .dark ? Color(hex: 0x0B0B0C) : Color(hex: 0xF4F3EF)
+        scheme == .dark ? Color(hex: 0x121019) : Color(hex: 0xF8F7F4)
     }
 
     static func card(_ scheme: ColorScheme) -> Color {
-        scheme == .dark ? Color(hex: 0x151517) : Color(hex: 0xFFFCF7)
+        scheme == .dark ? Color(hex: 0x1B1924) : Color(hex: 0xFFFFFF)
     }
 
     /// What a link is set in, whatever the theme.
@@ -134,13 +138,39 @@ enum Palette {
     }
 
     static func muted(_ scheme: ColorScheme) -> Color {
-        scheme == .dark ? Color(hex: 0x1C1C1E) : Color(hex: 0xEBE9E2)
+        scheme == .dark ? Color(hex: 0x24212F) : Color(hex: 0xF0EEE9)
     }
 
     static func border(_ scheme: ColorScheme) -> Color {
         scheme == .dark
             ? Color.white.opacity(0.16)
-            : Color(hex: 0x1A1A18).opacity(0.18)
+            : Color(hex: 0x1C1B20).opacity(0.16)
+    }
+
+    /// A hairline between rows and around quiet surfaces: lighter than
+    /// `border`, which outlines things that can be typed into or tapped.
+    static func hairline(_ scheme: ColorScheme) -> Color {
+        scheme == .dark ? Color.white.opacity(0.09) : Color(hex: 0x1C1B20).opacity(0.08)
+    }
+
+    /// The soft fill behind the person's own messages.
+    static func ownMessage(_ scheme: ColorScheme) -> Color {
+        scheme == .dark ? Color(hex: 0x9C8DFF).opacity(0.16) : Color(hex: 0x5847D6).opacity(0.10)
+    }
+
+    /// Something waits on the person: a dot, a rule, a tint — never body text
+    /// (use `danger` for words). Coral, so it is not mistaken for failure.
+    static func attention(_ scheme: ColorScheme) -> Color {
+        scheme == .dark ? Color(hex: 0xFF7A5C) : Color(hex: 0xE2553A)
+    }
+
+    /// The colours of Alice's presence and of the aura behind it.
+    static let presence: [Color] = [
+        Color(hex: 0x7C6BF0), Color(hex: 0xE79BC4), Color(hex: 0xF5C389), Color(hex: 0x7C6BF0),
+    ]
+
+    static func aura(_ scheme: ColorScheme) -> Color {
+        scheme == .dark ? Color(hex: 0x8C6EFF).opacity(0.24) : Color(hex: 0x7C6BF0).opacity(0.20)
     }
 
     // MARK: State
@@ -175,24 +205,12 @@ enum Palette {
 
 
 extension Font {
-    /// The same face the web sets its titles in, bundled rather than
-    /// approximated: the system serif is close in spirit but visibly a
-    /// different letter, and the two clients should look like one product.
-    ///
-    /// `.custom(size:relativeTo:)` keeps it scaling with Dynamic Type.
+    /// Alice's voice: New York, the system serif, for greetings, titles and
+    /// the opening of her replies. It ships with iOS, scales with Dynamic Type
+    /// at every size and has the weights Instrument Serif lacked.
+    /// (Instrument Serif stays bundled for the web's shared assets.)
     static func aliceTitle(_ style: Font.TextStyle = .largeTitle) -> Font {
-        .custom("InstrumentSerif-Regular", size: baseSize(style), relativeTo: style)
-    }
-
-    private static func baseSize(_ style: Font.TextStyle) -> CGFloat {
-        switch style {
-        case .largeTitle: 40
-        case .title: 32
-        case .title2: 25
-        case .title3: 22
-        case .headline, .body: 18
-        default: 16
-        }
+        .system(style, design: .serif)
     }
 }
 

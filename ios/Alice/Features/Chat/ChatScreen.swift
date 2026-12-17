@@ -36,13 +36,9 @@ private struct ChatScreenContent: View, Equatable {
     @State private var experimentalSection: ExperimentalHomeMenu.Section = .chat
 
     /// Alice's portrait and name, which open her settings.
+    /// Alice's presence: the orb and what she is doing, in words (redesign 2026-12).
     private var aliceHeader: some View {
-        Button { showingAlice = true } label: {
-            AliceAvatar(working: store.isSending || store.errandBoard.errands.contains { $0.status == .working },
-                        zoomSource: ("alice-avatar", avatarZoom))
-        }
-        .buttonStyle(.plain)
-        .accessibilityHint("Opens Alice’s settings")
+        AlicePresenceHeader(zoom: avatarZoom) { showingAlice = true }
     }
     /// The agent's page grows out of its face in the header, and goes back into it.
     @Namespace private var avatarZoom
@@ -184,7 +180,14 @@ private struct ChatScreenContent: View, Equatable {
     private var liveChat: some View {
         NavigationStack {
             chatContent
-            .background(Palette.background(scheme))
+            .background {
+                // The aura sits on the page, under the transcript and the header.
+                ZStack(alignment: .top) {
+                    Palette.background(scheme)
+                    ChatAuraLayer(agent: isToday ? nil : bot)
+                }
+                .ignoresSafeArea()
+            }
             // The stack's own container, which sits above every background
             // painted outside it and is system white in light mode. That white
             // is what showed around the software keyboard's rounded corners —
@@ -212,6 +215,12 @@ private struct ChatScreenContent: View, Equatable {
                 VStack(spacing: 8) {
                     topControls
                         .modifier(ReplyBackdrop())
+                        // What is new elsewhere, floating just under the header: an
+                        // overlay, so the transcript never moves when it comes or goes.
+                        .overlay(alignment: .bottom) {
+                            NewsNoticeHost()
+                                .alignmentGuide(.bottom) { $0[.top] - 8 }
+                        }
                     // In the page, not floating over it: a popover tip is
                     // presented, and while it is, a tap anywhere else only
                     // dismisses it — the header's buttons stopped answering.
@@ -584,10 +593,26 @@ private struct TranscriptView: View {
     @Environment(AppStore.self) private var store
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
     let conversation: Conversation
     /// This bot's routine runs that found nothing, shown as cards.
     var quietRuns: [QuietRoutineRun] = []
     var keyboardShown = false
+
+    /// The rows on screen, for the reading point (`ReadingPositions`). Kept
+    /// in a plain object, not as state: it changes on every scroll, and
+    /// nothing on screen depends on it.
+    private final class VisibleRows {
+        var ids: Set<String> = []
+    }
+    @State private var visibleRows = VisibleRows()
+    /// The saved reading point the chat is returning to, until it has settled
+    /// there. Its first measurements, taken at the end it opened on, are not
+    /// the reader arriving at the end.
+    @State private var restoring: String?
+    /// A receipt opened a message here: it goes first, and the saved reading
+    /// point is not restored over it.
+    @State private var focusNavigated = false
 
     @State private var position = ScrollPosition(edge: .bottom)
     /// Whether the transcript keeps to its live edge as it grows. Only the
@@ -652,6 +677,11 @@ private struct TranscriptView: View {
         }
         // Parts of one task sit closer than separate messages.
         .padding(.top, (position?.isFirst ?? true) ? 0 : -18)
+        // Any part on screen counts: a reply several screens long never shows
+        // a larger share of itself, and it is still what is being read.
+        .onScrollVisibilityChange(threshold: 0.01) { visible in
+            if visible { visibleRows.ids.insert(message.id) } else { visibleRows.ids.remove(message.id) }
+        }
         .id(message.id)
     }
 
@@ -663,6 +693,9 @@ private struct TranscriptView: View {
         else { return }
         let target = presented[index].id
         store.focusedMessage = nil
+        // Over a saved reading point: the receipt is where the reader asked to go.
+        focusNavigated = true
+        restoring = nil
         let current = firstShownID.flatMap { id in presented.firstIndex { $0.id == id } }
             ?? Self.windowStart(presented, before: presented.count)
         if index < current { firstShownID = presented[index].id }
@@ -675,6 +708,53 @@ private struct TranscriptView: View {
             try? await Task.sleep(for: .seconds(1.8))
             withMotion(.easeInOut(duration: 0.6)) { highlighted = nil }
         }
+    }
+
+    /// Reopens the chat where the reader left it (`ReadingPositions`): the
+    /// message that was at the top brought back to the top, unanimated, with
+    /// following off so replies arriving meanwhile do not pull them down.
+    /// Nothing saved, or the message gone: the chat opens at the end as before.
+    private func restoreReadingPosition(in presented: [Message]) {
+        guard !focusNavigated, store.focusedMessage?.conversationID != conversation.id,
+              let point = store.readingPositions.restorePoint(
+                  for: conversation.id, messageIDs: presented.map(\.id),
+                  defaultWindowStart: Self.windowStart(presented, before: presented.count)
+              )
+        else { return }
+        let anchor = point.anchorID
+        firstShownID = presented[point.windowStart].id
+        following = false
+        restoring = anchor
+        position.scrollTo(id: anchor, anchor: .top)
+        Task { @MainActor in
+            // Once more after the rows above it have drawn at their real
+            // heights, then the reader has it.
+            try? await Task.sleep(for: .milliseconds(150))
+            guard restoring == anchor else { return }
+            position.scrollTo(id: anchor, anchor: .top)
+            try? await Task.sleep(for: .milliseconds(150))
+            guard restoring == anchor else { return }
+            restoring = nil
+            settled = true
+            // Close enough to the end is being at the end.
+            if let lastTail { following = lastTail.near }
+        }
+    }
+
+    /// Keeps the reader's point: the top of what they can see, or nothing
+    /// when they are at the end, so the chat opens at its latest message.
+    private func saveReadingPosition() {
+        // Still settling on a restored point: what is on screen is not yet where they are.
+        guard restoring == nil else { return }
+        if following {
+            store.readingPositions.clear(conversation.id)
+            return
+        }
+        // Nothing measured on screen (already torn down): keep what was saved when they last let go.
+        guard let top = ReadingPositions.topmost(
+            visible: visibleRows.ids, in: presentedMessages.map(\.id)
+        ) else { return }
+        store.readingPositions.save(conversation.id, anchorID: top, windowStartID: firstShownID)
     }
 
     private static func isReader(_ phase: ScrollPhase) -> Bool {
@@ -817,13 +897,30 @@ private struct TranscriptView: View {
             .scrollPosition($position)
             .onAppear {
                 store.errandBoard.watch()
+                // First time on screen: back where the reader left this chat,
+                // if they had scrolled away from its end.
+                if firstShownID == nil, !presented.isEmpty {
+                    restoreReadingPosition(in: presented)
+                }
                 // Pinned once, so replies arriving later extend the window
                 // at the bottom instead of sliding it.
                 if firstShownID == nil, !presented.isEmpty {
                     firstShownID = presented[Self.windowStart(presented, before: presented.count)].id
                 }
             }
-            .onDisappear { store.errandBoard.unwatch() }
+            .onDisappear {
+                store.errandBoard.unwatch()
+                // Leaving for another chat or page.
+                saveReadingPosition()
+            }
+            .onChange(of: scenePhase) { _, phase in
+                // Locked, switched away or about to be closed.
+                if phase != .active { saveReadingPosition() }
+            }
+            .onChange(of: following) { _, isFollowing in
+                // Back at the end, by the jump button or by scrolling: the chat opens at its end again.
+                if isFollowing, restoring == nil { store.readingPositions.clear(conversation.id) }
+            }
             .onChange(of: store.focusedMessage, initial: true) { _, focus in
                 bringIntoView(focus, in: presented)
             }
@@ -843,11 +940,18 @@ private struct TranscriptView: View {
             .background { ReplySelectionDismiss() }
             .onScrollPhaseChange { oldPhase, phase in
                 readerScrolling = Self.isReader(phase)
+                // The reader has taken over from a restored reading point.
+                if readerScrolling, restoring != nil {
+                    restoring = nil
+                    settled = true
+                }
                 // Once the reader lets go, where they left it decides. The
                 // geometry that crossed the line can arrive before the phase
                 // that says who was moving it.
                 if Self.isReader(oldPhase), !readerScrolling, let lastTail {
                     following = lastTail.near
+                    // Kept now, so a relaunch the app is not told about still finds it.
+                    saveReadingPosition()
                 }
             }
             .onScrollGeometryChange(for: Tail.self) { geometry in
@@ -869,6 +973,10 @@ private struct TranscriptView: View {
                 if ProcessInfo.processInfo.arguments.contains("--alice-edge-capture")
                     || ProcessInfo.processInfo.arguments.contains("--alice-top-edge-capture") { return }
                 #endif
+                // Settling on a restored reading point (`restoreReadingPosition`):
+                // the end it opened on is not the reader arriving there, and
+                // must neither turn following back on nor scroll to the end.
+                if restoring != nil, !readerScrolling { return }
                 // Past the end with nobody holding it: a lazy stack opens at
                 // the end of the height it estimated for rows it had not
                 // drawn, then shrinks as they draw, and the chat sat on empty
@@ -1136,22 +1244,10 @@ private struct EmptyChatView: View {
         } else {
             VStack(spacing: 8) {
                 Spacer()
-                // Alice's home opens on the day, as the agenda does.
-                TimelineView(.everyMinute) { context in
-                    Text(Agenda.dayTitle(context.date))
-                        .font(.aliceTitle(.title))
-                        .multilineTextAlignment(.center)
-                        .frame(maxWidth: .infinity)
-                        .padding(.horizontal, 32)
-                        .accessibilityAddTraits(.isHeader)
-                        .accessibilityIdentifier("home.title")
-                }
-                Text("You talk to Alice. One thing at a time.")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    .frame(maxWidth: .infinity)
-                    .padding(.horizontal, 32)
+                // Alice's home opens on a greeting and, when there is any, what
+                // happened meanwhile (redesign 2026-12). The orb gives way while
+                // the keyboard takes the room.
+                HomeGreeting(compact: keyboardShown)
 
                 if store.gatewayURL.isEmpty {
                     Button("Connect to Hermes") { showingConnection = true }

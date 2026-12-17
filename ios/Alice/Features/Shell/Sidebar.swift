@@ -24,6 +24,9 @@ struct Sidebar: View, Equatable {
     var body: some View {
         VStack(spacing: 0) {
             header
+            if !store.crew.isEmpty {
+                DrawerCrew(onDismiss: onDismiss)
+            }
             destinations
 
             // The conversations run underneath the footer rather than stopping

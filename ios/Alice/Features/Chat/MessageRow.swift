@@ -53,6 +53,12 @@ struct MessageRow: View {
     /// The experimental interface draws every reply's words in a bubble, in Alice's chat and the agents'.
     private var bubblesReplies: Bool { store.developerMode && homeInterface == .experimental }
 
+    /// The person's message: rounded, with a flatter bottom-trailing corner.
+    static let ownBubble = UnevenRoundedRectangle(
+        topLeadingRadius: 18, bottomLeadingRadius: 18, bottomTrailingRadius: 6, topTrailingRadius: 18,
+        style: .continuous
+    )
+
     /// The reply's language: its own words once there are some; before that (cards drawn while it
     /// still streams) the person's message it answers. From the empty reply it read English first.
     private var replyLanguage: ChatLanguage {
@@ -212,10 +218,12 @@ struct MessageRow: View {
                     ))
                         .foregroundStyle(.primary)
                         .multilineTextAlignment(.leading)
-                        .padding(.horizontal, 16)
+                        .padding(.horizontal, 14)
                         .padding(.vertical, 10)
-                        .background(Palette.card(scheme), in: .rect(cornerRadius: 18))
-                        .contentShape(.contextMenuPreview, .rect(cornerRadius: 18))
+                        // The person's own words in a soft tint of the accent (redesign 2026-12),
+                        // the tail corner flatter so the bubble points at its speaker.
+                        .background(Palette.ownMessage(scheme), in: Self.ownBubble)
+                        .contentShape(.contextMenuPreview, Self.ownBubble)
                         .contextMenu { SentMessageMenu(message: message, selecting: $selectingText) }
                         .accessibilityHint("Hold for actions.")
                         .frame(maxWidth: .infinity, alignment: .trailing)
