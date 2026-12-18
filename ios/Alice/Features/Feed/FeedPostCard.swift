@@ -29,13 +29,21 @@ struct FeedPostCard: View {
                     .foregroundStyle(.tertiary)
                     .lineLimit(1)
             }
-            Text(post.headline)
-                .font(.aliceTitle(.title2))
-                .foregroundStyle(.primary)
-                .fixedSize(horizontal: false, vertical: true)
-                .accessibilityAddTraits(.isHeader)
+            HStack(alignment: .top, spacing: 12) {
+                Text(FeedMark.emoji(for: post))
+                    .font(.system(size: 26))
+                    .frame(width: 48, height: 48)
+                    .background(Palette.muted(scheme), in: .rect(cornerRadius: 14))
+                    .accessibilityHidden(true)
+                Text(post.headline)
+                    .font(.aliceTitle(.title2))
+                    .foregroundStyle(.primary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityAddTraits(.isHeader)
+            }
 
             FeedBodyText(post: post, collapsed: !expanded, onTruncation: { truncated = $0 })
+            FeedPostImage(post: post)
             if truncated || expanded {
                 Button(expanded ? "Less" : "More") {
                     withMotion(.snappy) { expanded.toggle() }
