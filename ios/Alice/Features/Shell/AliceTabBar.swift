@@ -36,10 +36,19 @@ struct AliceTabBar: View {
     @Binding var selection: HomeTab
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    /// Where the bar is on screen, in window coordinates, or `.zero` while it
-    /// is not shown. A drag that starts on it is the bar's: the drawer's pan
-    /// leaves it alone (`RootView`).
-    @MainActor static var frame: CGRect = .zero
+    /// Where each bar on screen is, in window coordinates. There can be two
+    /// at once — the chat's, kept built while a page covers it, and the
+    /// page's — so each keeps its own entry: one leaving must not clear the
+    /// other's. A drag that starts on any of them is the bar's, and the
+    /// drawer's pan leaves it alone (`RootView`).
+    @MainActor private static var frames: [UUID: CGRect] = [:]
+    @State private var id = UUID()
+
+    /// Whether a drag starting here belongs to a tab bar. Takes in the margin
+    /// around it, where a thumb sliding along the bar easily starts.
+    @MainActor static func owns(_ point: CGPoint) -> Bool {
+        frames.values.contains { $0.insetBy(dx: -24, dy: -14).contains(point) }
+    }
 
     /// The lens's centre while a finger holds it; nil at rest.
     @State private var dragX: CGFloat?
@@ -117,10 +126,10 @@ struct AliceTabBar: View {
                 }
         )
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
-            Self.frame = frame
+            Self.frames[id] = frame
             width = frame.width
         }
-        .onDisappear { Self.frame = .zero }
+        .onDisappear { Self.frames[id] = nil }
         .glassEffect(.regular, in: .capsule)
         .padding(.horizontal, 20)
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
