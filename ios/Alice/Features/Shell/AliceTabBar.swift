@@ -28,62 +28,105 @@ enum HomeTab: String, CaseIterable, Identifiable {
 
 /// Icons only, as in the apps it follows: four places need no captions, and
 /// VoiceOver reads each by name.
+///
+/// The selection is a lens of glass, as in the system's iOS 26 tab bars: it
+/// follows the finger along the bar, swells a little while held, and settles
+/// on the nearest place when let go. A tap moves it straight there.
 struct AliceTabBar: View {
     @Binding var selection: HomeTab
-    @Namespace private var highlight
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// Where the bar is on screen, in window coordinates, or `.zero` while it
     /// is not shown. A drag that starts on it is the bar's: the drawer's pan
     /// leaves it alone (`RootView`).
     @MainActor static var frame: CGRect = .zero
 
+    /// The lens's centre while a finger holds it; nil at rest.
+    @State private var dragX: CGFloat?
+    @State private var width: CGFloat = 0
+
+    private static let inset: CGFloat = 5
+    private static let height: CGFloat = 48
+    private var tabs: [HomeTab] { HomeTab.allCases }
+    private var segment: CGFloat { max((width - Self.inset * 2) / CGFloat(tabs.count), 1) }
+
+    private func centre(of tab: HomeTab) -> CGFloat {
+        Self.inset + segment * (CGFloat(tabs.firstIndex(of: tab) ?? 0) + 0.5)
+    }
+
+    private func tab(at x: CGFloat) -> HomeTab {
+        let index = Int(((x - Self.inset) / segment).rounded(.down))
+        return tabs[min(max(index, 0), tabs.count - 1)]
+    }
+
+    /// The tab under the lens: where the finger is while held.
+    private var lit: HomeTab { dragX.map(tab(at:)) ?? selection }
+
     var body: some View {
-        HStack(spacing: 0) {
-            ForEach(HomeTab.allCases) { tab in
-                Button {
-                    guard selection != tab else { return }
-                    Haptic.soft.play()
-                    withMotion(Motion.quick) { selection = tab }
-                } label: {
+        let held = dragX != nil
+        let lensX = min(max(dragX ?? centre(of: selection), Self.inset + segment / 2),
+                        width - Self.inset - segment / 2)
+        ZStack(alignment: .leading) {
+            Capsule()
+                .fill(.primary.opacity(held ? 0.12 : 0.09))
+                .frame(width: segment, height: Self.height)
+                .glassEffect(.regular.interactive(), in: .capsule)
+                .scaleEffect(held && !reduceMotion ? 1.14 : 1)
+                .offset(x: lensX - segment / 2)
+                .animation(held ? .interactiveSpring(response: 0.18, dampingFraction: 0.86)
+                                : .spring(response: 0.34, dampingFraction: 0.78), value: lensX)
+                .animation(.spring(response: 0.3, dampingFraction: 0.7), value: held)
+                .accessibilityHidden(true)
+            HStack(spacing: 0) {
+                ForEach(tabs) { tab in
                     Image(systemName: tab.symbol)
-                        .symbolVariant(selection == tab ? .fill : .none)
+                        .symbolVariant(lit == tab ? .fill : .none)
                         .font(.system(size: 19, weight: .medium))
-                        .frame(maxWidth: .infinity, minHeight: 48)
-                        .background {
-                            if selection == tab {
-                                Capsule()
-                                    .fill(.primary.opacity(0.09))
-                                    .matchedGeometryEffect(id: "tab", in: highlight)
-                            }
-                        }
-                        .contentShape(.capsule)
+                        .scaleEffect(held && lit == tab && !reduceMotion ? 1.12 : 1)
+                        .animation(.spring(response: 0.25, dampingFraction: 0.7), value: lit)
+                        .frame(maxWidth: .infinity, minHeight: Self.height)
+                        .contentShape(.rect)
+                        .accessibilityElement()
+                        .accessibilityLabel(Text(tab.title))
+                        .accessibilityAddTraits(selection == tab ? [.isButton, .isSelected] : .isButton)
+                        .accessibilityAction { choose(tab) }
+                        .accessibilityIdentifier("tab.\(tab.rawValue)")
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel(Text(tab.title))
-                .accessibilityAddTraits(selection == tab ? .isSelected : [])
-                .accessibilityIdentifier("tab.\(tab.rawValue)")
             }
+            .padding(.horizontal, Self.inset)
         }
-        .padding(5)
-        // Sliding a finger along the bar moves the selection with it, as the
-        // system's tab bars do; the buttons still answer a plain tap.
-        .simultaneousGesture(
-            DragGesture(minimumDistance: 8, coordinateSpace: .local)
-                .onChanged { value in select(at: value.location.x) }
+        .padding(.vertical, Self.inset)
+        .frame(maxWidth: .infinity)
+        .contentShape(.capsule)
+        .gesture(
+            DragGesture(minimumDistance: 0, coordinateSpace: .local)
+                .onChanged { value in
+                    // A finger that has not moved yet is a tap in the making:
+                    // the lens waits for it to travel before it follows.
+                    if dragX != nil || abs(value.translation.width) > 6 {
+                        if dragX == nil { Haptic.soft.play() }
+                        let previous = dragX.map(tab(at:))
+                        dragX = value.location.x
+                        if let previous, previous != tab(at: value.location.x) { Haptic.soft.play() }
+                    }
+                }
+                .onEnded { value in
+                    let target = tab(at: value.location.x)
+                    dragX = nil
+                    choose(target)
+                }
         )
-        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { Self.frame = $0 }
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
+            Self.frame = frame
+            width = frame.width
+        }
         .onDisappear { Self.frame = .zero }
-        .glassEffect(.regular.interactive(), in: .capsule)
+        .glassEffect(.regular, in: .capsule)
         .padding(.horizontal, 20)
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
     }
 
-    private func select(at x: CGFloat) {
-        let width = Self.frame.width - 10
-        guard width > 0 else { return }
-        let tabs = HomeTab.allCases
-        let index = min(max(Int((x - 5) / (width / CGFloat(tabs.count))), 0), tabs.count - 1)
-        let tab = tabs[index]
+    private func choose(_ tab: HomeTab) {
         guard tab != selection else { return }
         Haptic.soft.play()
         withMotion(Motion.quick) { selection = tab }
