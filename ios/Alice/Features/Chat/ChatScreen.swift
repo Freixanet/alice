@@ -34,6 +34,8 @@ private struct ChatScreenContent: View, Equatable {
     @State private var configuring: BotRow?
     @State private var showingAlice = false
     @State private var experimentalSection: ExperimentalHomeMenu.Section = .chat
+    /// Which of the home's places is on screen (`AliceTabBar`).
+    @State private var homeTab: HomeTab = .chat
 
     /// Alice's portrait and name, which open her settings.
     /// Alice's presence: the orb and what she is doing, in words (redesign 2026-12).
@@ -114,9 +116,12 @@ private struct ChatScreenContent: View, Equatable {
         // reads only the chat on screen (`AppStore.shownConversation`).
         ZStack {
             liveChat
-                .opacity(experimentalDestinationVisible ? 0 : 1)
-                .allowsHitTesting(!experimentalDestinationVisible)
-                .accessibilityHidden(experimentalDestinationVisible)
+                .opacity(experimentalDestinationVisible || tabDestinationVisible ? 0 : 1)
+                .allowsHitTesting(!experimentalDestinationVisible && !tabDestinationVisible)
+                .accessibilityHidden(experimentalDestinationVisible || tabDestinationVisible)
+            if tabDestinationVisible {
+                tabDestination
+            }
             if experimentalDestinationVisible {
                 NavigationStack {
                     Group {
@@ -159,7 +164,49 @@ private struct ChatScreenContent: View, Equatable {
             // Back to the chat on screen, not to Alice's: `selectExperimental(.chat)` opens hers,
             // and every session opened from the drawer bounced straight back to it (29-09).
             if experimentalEnabled, bot == nil { experimentalSection = .chat }
+            // Opening a chat from anywhere — the drawer, a notice, an idea — shows it.
+            homeTab = .chat
         }
+    }
+
+    /// Alice's chats carry the tab bar; an agent's chat is reached from the
+    /// agents and goes back to them instead.
+    private var tabsEnabled: Bool {
+        !experimentalEnabled && (bot == nil || isToday)
+    }
+
+    private var tabDestinationVisible: Bool {
+        tabsEnabled && homeTab != .chat
+    }
+
+    /// Feed, Ideas or Library in place of the chat, with the drawer button
+    /// where the chat has it and the tab bar where the composer was.
+    private var tabDestination: some View {
+        NavigationStack {
+            Group {
+                switch homeTab {
+                case .feed: FeedScreen(onOpenedChat: { homeTab = .chat })
+                case .ideas: IdeasScreen(onOpenedChat: { homeTab = .chat })
+                case .library: LibraryView()
+                case .chat: EmptyView()
+                }
+            }
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button(action: onOpenDrawer) {
+                        Image(systemName: "equal").font(.system(size: 20))
+                    }
+                    .accessibilityLabel("Chats")
+                    .accessibilityIdentifier("tab.drawer")
+                }
+            }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                AliceTabBar(selection: $homeTab)
+                    .padding(.top, 6)
+                    .padding(.bottom, 4)
+            }
+        }
+        .background(Palette.background(scheme))
     }
 
     private var experimentalEnabled: Bool {
@@ -384,6 +431,17 @@ private struct ChatScreenContent: View, Equatable {
             .frame(maxWidth: .infinity)
             .padding(.horizontal, 20)
             .padding(.bottom, keyboardShown ? 10 : 6)
+        } else if tabsEnabled {
+            VStack(spacing: 8) {
+                composer
+                // Out of the keyboard's way while typing, as the other
+                // controls under the composer are.
+                if !keyboardShown {
+                    AliceTabBar(selection: $homeTab)
+                        .padding(.bottom, 4)
+                        .transition(.opacity)
+                }
+            }
         } else {
             composer
         }
@@ -498,7 +556,7 @@ private struct ChatScreenContent: View, Equatable {
 
             Spacer(minLength: 0)
 
-            if isToday {
+            if isToday, !tabsEnabled {
                 // The feed, the same page the leftward swipe pulls in (RootView). Starting the
                 // chat again is `/new`, which keeps what was said under Sessions.
                 Button {

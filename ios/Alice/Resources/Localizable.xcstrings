@@ -20869,6 +20869,56 @@
           }
         }
       }
+    },
+    "Ideas": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ideas"
+          }
+        }
+      }
+    },
+    "For you": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Para ti"
+          }
+        }
+      }
+    },
+    "Routines I can set up": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rutinas que puedo preparar"
+          }
+        }
+      }
+    },
+    "Opens it in Alice's chat for you to adjust before sending.": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Se abre en el chat de Alice para que lo ajustes antes de enviarlo."
+          }
+        }
+      }
+    },
+    "Set up a routine: %@. %@": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Prepara una rutina: %1$@. %2$@"
+          }
+        }
+      }
     }
   },
   "version": "1.0"
