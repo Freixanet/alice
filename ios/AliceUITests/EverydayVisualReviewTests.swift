@@ -24,15 +24,17 @@ final class EverydayVisualReviewTests: XCTestCase {
         XCTAssertLessThanOrEqual(send.frame.maxY, app.keyboards.firstMatch.frame.minY + 1)
         capture(app, "keyboard-\(theme)")
         app.buttons["chat.leading"].tap()
-        XCTAssertTrue(app.buttons["sidebar.row.Agents"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["sidebar.search"].waitForExistence(timeout: 10))
         capture(app, "recents-\(theme)")
-        app.buttons["sidebar.row.Agents"].tap()
+        // Agents has no drawer row: Search leads to it. Library is a tab.
+        app.buttons["sidebar.search"].tap()
+        let agentsPlace = app.buttons["search.place.bots"]
+        XCTAssertTrue(agentsPlace.waitForExistence(timeout: 10))
+        agentsPlace.tap()
         XCTAssertTrue(app.buttons["bots.back"].waitForExistence(timeout: 10))
         capture(app, "agents-\(theme)")
         app.buttons["bots.back"].tap()
-        app.buttons["chat.leading"].tap()
-        // Notes live in the Library, as its third part.
-        app.buttons["sidebar.row.Library"].tap()
+        app.buttons["tab.library"].tap()
         let notesPart = app.segmentedControls["library.part"].buttons["Notes"]
         XCTAssertTrue(notesPart.waitForExistence(timeout: 10))
         notesPart.tap()
@@ -42,17 +44,10 @@ final class EverydayVisualReviewTests: XCTestCase {
         XCTAssertTrue(app.navigationBars["Quick Notes"].waitForExistence(timeout: 5))
         capture(app, "populated-notes-\(theme)")
         app.navigationBars["Quick Notes"].buttons.firstMatch.tap()
-        app.navigationBars["Library"].buttons["Back"].tap()
-        // The Library opens over the drawer, so closing it leaves the drawer
-        // open: the leading button would close it again.
+        app.buttons["tab.chat"].tap()
+        XCTAssertTrue(app.buttons["chat.leading"].waitForExistence(timeout: 10))
+        app.buttons["chat.leading"].tap()
         let settings = app.buttons["sidebar.settings"]
-        // The drawer lies under the conversation, so its buttons read as
-        // hittable even when covered; whether the conversation has slid
-        // aside (its leading button with it) is what says the drawer is open.
-        XCTAssertTrue(app.navigationBars["Library"].waitForNonExistence(timeout: 5))
-        RunLoop.current.run(until: Date().addingTimeInterval(0.8))
-        if app.buttons["chat.leading"].frame.minX < 100 { app.buttons["chat.leading"].tap() }
-        RunLoop.current.run(until: Date().addingTimeInterval(0.8))
         XCTAssertTrue(settings.waitForExistence(timeout: 5))
         app.buttons["sidebar.settings"].tap()
         XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 10))

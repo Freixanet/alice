@@ -23,11 +23,9 @@ struct Sidebar: View, Equatable {
 
     var body: some View {
         VStack(spacing: 0) {
+            // Only the conversations: Library is a tab now, and agents, tasks
+            // and the rest are reached from Search and Settings (phase 2b).
             header
-            if !store.crew.isEmpty {
-                DrawerCrew(onDismiss: onDismiss)
-            }
-            destinations
 
             // The conversations run underneath the footer rather than stopping
             // above it. Glass has to have something behind it to be glass: with
@@ -162,41 +160,6 @@ struct Sidebar: View, Equatable {
 
     private var experimental: Bool {
         store.developerMode && homeInterface == .experimental
-    }
-
-    /// One row to the Agents page, not the agents themselves: each agent's chat opens from there.
-    private var agentsRow: some View {
-        row("Agents", systemImage: "person.2", weight: .medium,
-            badge: store.unreadNotices(in: .agents), destination: .bots, identifier: "Agents") {
-            store.markNoticesSeen(.agents)
-            onDismiss()
-            store.botsFromLeading = false
-            store.showingBots = true
-        }
-    }
-
-    /// The drawer is for places people use while working with Alice, not for
-    /// configuring Hermes. Technical administration remains searchable and is
-    /// grouped under Settings → Advanced instead of competing with recents.
-    private var destinations: some View {
-        VStack(spacing: 2) {
-            // First: Alice's main chat, where everything goes and where she
-            // writes before you ask (`AppStore.openToday`). The count is what
-            // she wrote since.
-            // Today is set aside for now (29-09): Alice's chat is the one place.
-            // Who you work with, what you write, what they made: the agents first, as the most used;
-            // then the Library: what they made, and your notes.
-            // Routines moved to Settings › Alice, beside Activity, where their results arrive.
-            agentsRow
-            if store.dashboardReady {
-                row("Tasks", systemImage: "rectangle.split.3x1", weight: .medium, destination: .tasks) { going = .tasks }
-            }
-            row("Library", systemImage: "photo.on.rectangle", weight: .medium, destination: .library) { going = .library }
-        }
-        .padding(.horizontal, 12)
-        // Most of the gap to Pinned is the list's own top inset, which has to
-        // clear the fade; this adds only a little on top of it.
-        .padding(.bottom, 6)
     }
 
     static let topFadeHeight: CGFloat = 22
@@ -462,6 +425,10 @@ private struct SidebarList: View, Equatable {
     let width: CGFloat
     let onDismiss: () -> Void
 
+    /// Remembered between launches: a section put away stays away.
+    @AppStorage("alice.sidebar.pinnedCollapsed") private var pinnedCollapsed = false
+    @AppStorage("alice.sidebar.sessionsCollapsed") private var sessionsCollapsed = false
+
     @State private var renaming: Conversation?
     @State private var newTitle = ""
     @State private var deletingConversation: Conversation?
@@ -473,17 +440,21 @@ private struct SidebarList: View, Equatable {
         ScrollView(.vertical, showsIndicators: false) {
             LazyVStack(alignment: .leading, spacing: 2) {
                 if !store.pinnedConversations.isEmpty {
-                    sectionLabel("Pinned")
-                    ForEach(store.pinnedConversations) { conversation in
-                        chatRow(conversation)
+                    collapsibleLabel("Pinned", collapsed: $pinnedCollapsed, id: "pinned")
+                    if !pinnedCollapsed {
+                        ForEach(store.pinnedConversations) { conversation in
+                            chatRow(conversation)
+                        }
                     }
                     Spacer(minLength: 14)
                 }
 
                 // Alice's other chats, off to one side of her main one, and what `/new` put away.
-                sectionLabel("Sessions")
-                ForEach(store.recentConversations) { conversation in
-                    chatRow(conversation)
+                collapsibleLabel("Sessions", collapsed: $sessionsCollapsed, id: "sessions")
+                if !sessionsCollapsed {
+                    ForEach(store.recentConversations) { conversation in
+                        chatRow(conversation)
+                    }
                 }
             }
             .padding(.horizontal, 12)
@@ -571,6 +542,33 @@ private struct SidebarList: View, Equatable {
             // were already fading halfway up the drawer.
             .frame(height: 150)
         }
+    }
+
+    /// A section heading that folds its rows away, with the count it hides.
+    private func collapsibleLabel(
+        _ title: LocalizedStringKey, collapsed: Binding<Bool>, id: String
+    ) -> some View {
+        Button {
+            withMotion(Motion.settle) { collapsed.wrappedValue.toggle() }
+        } label: {
+            HStack(spacing: 6) {
+                Text(title)
+                Image(systemName: "chevron.right")
+                    .font(.caption2.weight(.bold))
+                    .rotationEffect(.degrees(collapsed.wrappedValue ? 0 : 90))
+                Spacer(minLength: 0)
+            }
+            .font(.subheadline.weight(.medium))
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 12)
+            .frame(minHeight: 44)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(.isHeader)
+        .accessibilityValue(collapsed.wrappedValue ? Text("Collapsed") : Text("Expanded"))
+        .accessibilityHint(collapsed.wrappedValue ? Text("Shows the chats") : Text("Hides the chats"))
+        .accessibilityIdentifier("sidebar.section.\(id)")
     }
 
     private func sectionLabel(_ title: String) -> some View {

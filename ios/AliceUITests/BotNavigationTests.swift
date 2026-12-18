@@ -118,9 +118,7 @@ final class BotNavigationTests: XCTestCase {
         let leading = app.buttons["chat.leading"]
         XCTAssertTrue(leading.waitForExistence(timeout: 20))
         leading.tap()
-        let bots = app.buttons["sidebar.row.Agents"]
-        XCTAssertTrue(bots.waitForExistence(timeout: 10))
-        bots.tap()
+        openAgentsPage(app)
 
         let back = app.buttons["bots.back"]
         XCTAssertTrue(back.waitForExistence(timeout: 10))
@@ -227,5 +225,19 @@ final class BotNavigationTests: XCTestCase {
         return app.descendants(matching: .any).matching(
             NSPredicate(format: "identifier BEGINSWITH %@", "bots.row.")
         ).firstMatch
+    }
+
+    /// Agents has no drawer row any more (phase 2b); Search leads to it.
+    private func openAgentsPage(_ app: XCUIApplication) {
+        XCTAssertTrue(app.buttons["sidebar.search"].waitForExistence(timeout: 10))
+        app.buttons["sidebar.search"].tap()
+        let place = app.buttons["search.place.bots"]
+        if !place.waitForExistence(timeout: 5) {
+            let field = app.textFields.firstMatch
+            XCTAssertTrue(field.waitForExistence(timeout: 5))
+            field.tap(); field.typeText("Agents")
+        }
+        XCTAssertTrue(place.waitForExistence(timeout: 10))
+        place.tap()
     }
 }

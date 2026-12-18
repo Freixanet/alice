@@ -65,10 +65,8 @@ final class NavigationJourneyTests: XCTestCase {
     /// from search without competing with chats for vertical space.
     func testDrawerKeepsOnlyEverydayDestinations() {
         openDrawer()
-        for title in ["Agents", "Library"] {
-            assertDrawerRow(title)
-        }
-        for title in [
+        XCTAssertTrue(app.buttons["sidebar.section.sessions"].waitForExistence(timeout: 10))
+        for title in ["Agents", "Library", "Tasks", 
             // Routines moved to Settings › Alice, beside Activity; Notes into the Library.
             "Notes", "Routines", "Projects", "Files", "Channels", "Integrations (MCP)", "Skills", "Tools",
             "Webhooks", "Git", "System",
@@ -160,9 +158,7 @@ final class NavigationJourneyTests: XCTestCase {
     /// hoping SwiftUI notices.
     func testBotsBackReturnsToConversation() {
         openDrawer()
-        let bots = app.buttons["sidebar.row.Agents"]
-        XCTAssertTrue(bots.waitForExistence(timeout: 10))
-        bots.tap()
+        openAgentsPage(app)
 
         let back = app.buttons["bots.back"]
         XCTAssertTrue(back.waitForExistence(timeout: 10), "Bots needs a working way back")
@@ -277,5 +273,19 @@ final class NavigationJourneyTests: XCTestCase {
             app.buttons["search.place.routines"].waitForExistence(timeout: 10),
             "an expert's vocabulary should reach the same screen"
         )
+    }
+
+    /// Agents has no drawer row any more (phase 2b); Search leads to it.
+    private func openAgentsPage(_ app: XCUIApplication) {
+        XCTAssertTrue(app.buttons["sidebar.search"].waitForExistence(timeout: 10))
+        app.buttons["sidebar.search"].tap()
+        let place = app.buttons["search.place.bots"]
+        if !place.waitForExistence(timeout: 5) {
+            let field = app.textFields.firstMatch
+            XCTAssertTrue(field.waitForExistence(timeout: 5))
+            field.tap(); field.typeText("Agents")
+        }
+        XCTAssertTrue(place.waitForExistence(timeout: 10))
+        place.tap()
     }
 }

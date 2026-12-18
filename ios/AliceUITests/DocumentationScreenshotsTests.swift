@@ -28,7 +28,7 @@ final class DocumentationScreenshotsTests: XCTestCase {
         XCTAssertTrue(app.buttons["Scan pairing QR"].exists)
         app.navigationBars["Connect"].buttons["Back"].tap()
         app.buttons["chat.leading"].tap()
-        XCTAssertTrue(app.buttons["sidebar.row.Agents"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["sidebar.search"].waitForExistence(timeout: 10))
         capture(app, name: "alice-ios-navigation")
         app.buttons["sidebar.settings"].tap()
         XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 15))
