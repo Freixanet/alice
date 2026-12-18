@@ -131,6 +131,22 @@ final class WellbeingTests: XCTestCase {
         XCTAssertEqual(items.first?.severity, .failure)
     }
 
+    /// A routine its owner paused keeps its last error on record. That is
+    /// history: it must not sit in "to review" for as long as it stays off.
+    /// One Hermes paused by itself, with a reason, is still worth a look.
+    func testPausedRoutinesAreNotAskingForAttention() {
+        var paused = JobRow(
+            id: "j1", name: "Evals", prompt: "", schedule: "", enabled: false,
+            lastStatus: "error", lastError: "HTTP 401", lastRun: Date(), nextRun: nil,
+            profile: "evals"
+        )
+        paused.state = "paused"
+        XCTAssertTrue(EventDigest.attention(routines: [paused], components: []).isEmpty)
+
+        paused.pausedReason = "Failed three times in a row"
+        XCTAssertEqual(EventDigest.attention(routines: [paused], components: []).count, 1)
+    }
+
     /// A healthy installation has nothing to report, and must not manufacture
     /// something so the screen has a row on it.
     func testHealthyInstallationHasNoAttentionItems() {

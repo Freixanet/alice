@@ -101,7 +101,8 @@ enum EventDigest {
             items.append(event)
         }
 
-        for row in routines where Self.failed(row) == true && !AlertAdvice.driftIsSettled(row) {
+        for row in routines where Self.failed(row) == true && !AlertAdvice.driftIsSettled(row)
+            && !Self.pausedOnPurpose(row) {
             let detail = Self.failureDetail(row)
             // Its last error stays on record while a new run is under way;
             // showing that run beats offering to start another one.
@@ -211,6 +212,12 @@ enum EventDigest {
             occurred: run,
             reference: AliceEvent.Reference(profile: row.profile, routineKey: key)
         )
+    }
+
+    /// Switched off by its owner: its last error is history, not something
+    /// to do. One Hermes paused itself (it gives a reason) still counts.
+    static func pausedOnPurpose(_ row: JobRow) -> Bool {
+        row.isPaused && (row.pausedReason?.isEmpty ?? true)
     }
 
     /// `nil` when Hermes reported no outcome for the run.
