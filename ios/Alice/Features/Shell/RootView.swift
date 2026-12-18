@@ -37,7 +37,12 @@ struct RootView: View {
     @State private var panelRounded = false
     @State private var unroundTask: Task<Void, Never>?
 
-    private let drawerWidth: CGFloat = 300
+    /// Most of the screen, leaving a strip of the conversation as the way back.
+    /// It was a fixed 300pt, which on a Pro Max left the drawer a little over
+    /// two thirds of the width and its rows cramped.
+    private var drawerWidth: CGFloat {
+        screenWidth > 0 ? min(max(screenWidth * 0.88, 300), 420) : 300
+    }
 
     var body: some View {
         Group {
