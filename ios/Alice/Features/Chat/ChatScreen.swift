@@ -209,9 +209,10 @@ private struct ChatScreenContent: View, Equatable {
         .background(Palette.background(scheme))
     }
 
-    private var experimentalEnabled: Bool {
-        store.developerMode && homeInterface == .experimental && (bot == nil || isToday)
-    }
+    /// The developer-only section menu the tab bar replaced (phase 2b). Kept
+    /// off even where the old setting is still on, so nobody is left on the
+    /// interface that no longer leads anywhere.
+    private var experimentalEnabled: Bool { false }
 
     private var experimentalDestinationVisible: Bool {
         experimentalEnabled && experimentalSection != .chat && experimentalSection != .today
