@@ -408,6 +408,8 @@ struct RootView: View {
                 if !store.showingBots && !store.showingNotes && !store.showingAgenda && !store.showingGoals
                     && !store.showingFeed {
                     DrawerPan(
+                    // The tab bar slides between its places itself (`AliceTabBar`).
+                    startsAt: { point in !AliceTabBar.frame.contains(point) },
                     shouldBegin: { velocity in
                         // Sideways enough to be meant sideways.
                         guard abs(velocity.x) > abs(velocity.y) * 1.5 else { return false }
