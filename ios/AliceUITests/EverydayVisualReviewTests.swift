@@ -29,6 +29,11 @@ final class EverydayVisualReviewTests: XCTestCase {
         // Agents has no drawer row: Search leads to it. Library is a tab.
         app.buttons["sidebar.search"].tap()
         let agentsPlace = app.buttons["search.place.bots"]
+        if !agentsPlace.waitForExistence(timeout: 3) {
+            let field = app.textFields.firstMatch
+            XCTAssertTrue(field.waitForExistence(timeout: 5))
+            field.tap(); field.typeText("Agents")
+        }
         XCTAssertTrue(agentsPlace.waitForExistence(timeout: 10))
         agentsPlace.tap()
         XCTAssertTrue(app.buttons["bots.back"].waitForExistence(timeout: 10))
@@ -44,7 +49,8 @@ final class EverydayVisualReviewTests: XCTestCase {
         XCTAssertTrue(app.navigationBars["Quick Notes"].waitForExistence(timeout: 5))
         capture(app, "populated-notes-\(theme)")
         app.navigationBars["Quick Notes"].buttons.firstMatch.tap()
-        app.buttons["tab.chat"].tap()
+        // The chat's own bar stays built under the page, so two share this id.
+        app.buttons.matching(identifier: "tab.chat").allElementsBoundByIndex.first { $0.isHittable }?.tap()
         XCTAssertTrue(app.buttons["chat.leading"].waitForExistence(timeout: 10))
         app.buttons["chat.leading"].tap()
         let settings = app.buttons["sidebar.settings"]

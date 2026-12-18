@@ -104,11 +104,10 @@ final class NavigationJourneyTests: XCTestCase {
         XCTAssertTrue(leading.waitForExistence(timeout: 25))
         leading.tap()
 
-        for title in ["Agents", "Library"] {
-            let row = app.buttons["sidebar.row.\(title)"]
+        for section in ["sessions"] {
             XCTAssertTrue(
-                row.waitForExistence(timeout: 10),
-                "“\(title)” is unreachable at accessibility text sizes"
+                app.buttons["sidebar.section.\(section)"].waitForExistence(timeout: 10),
+                "the \(section) heading is unreachable at accessibility text sizes"
             )
         }
         XCTAssertFalse(app.buttons["sidebar.row.Projects"].exists, "Projects was set aside from the drawer")
@@ -204,7 +203,8 @@ final class NavigationJourneyTests: XCTestCase {
             hermes.frame.minY, general.frame.minY,
             "Hermes should be the first settings row"
         )
-        XCTAssertFalse(app.buttons["Sessions"].exists, "history is not a setting")
+        // The drawer lies under Settings, so only the settings list is asked.
+        XCTAssertFalse(app.collectionViews.buttons["Sessions"].exists, "history is not a setting")
         general.tap()
         XCTAssertTrue(app.buttons["Advanced"].waitForExistence(timeout: 10), "Advanced sits under General")
     }
